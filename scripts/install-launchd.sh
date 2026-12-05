@@ -5,6 +5,9 @@
 # for good. StartInterval jobs that were missed while asleep fire on the next
 # wake — exactly the "process when the laptop is awake" model bower-bird wants.
 #
+# MaterializeDatalessFiles: launchd jobs do not download evicted iCloud files
+# by default. Reading one raises EDEADLK, which stalls the Telegram queue.
+#
 # One pass does two things:
 # Runs `pull` only: pull queue → fetch+render → fill inbox/ (+ tool:/to-clip
 # routing). Cheap Haiku capture.
@@ -45,6 +48,8 @@ cat > "$PLIST" <<PLIST_EOF
   <string>$REPO_ROOT</string>
   <key>StartInterval</key>
   <integer>$INTERVAL</integer>
+  <key>MaterializeDatalessFiles</key>
+  <true/>
   <key>StandardOutPath</key>
   <string>$REPO_ROOT/data/launchd.log</string>
   <key>StandardErrorPath</key>
