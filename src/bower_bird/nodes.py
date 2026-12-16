@@ -1,9 +1,11 @@
 import uuid
 from pathlib import Path
+from urllib.parse import urlparse
 
 from bower_bird.config import Config
 from bower_bird.ingest import assert_writable, safe_filename, today_iso, yaml_scalar
 from bower_bird.marks import Marks
+from bower_bird.recall import frontmatter_source_url
 from bower_bird.schema import ClippingPlan, EntityRef, PageMeta
 
 _LINKS_HEADING = "## Links"  # concept↔concept relations (sibling ideas)
@@ -114,17 +116,25 @@ def create_source_note(
     `full_body` is the source's full rendered body, inlined verbatim under
     `## Body` — the node is canonical and self-contained; `archive/` is a cold
     recycle bin, not the record of truth. Returns the source-note path, or
-    None if one already exists (filename-level guard; primary dedup is state).
+    None if a note for the same URL already exists (filename-level guard;
+    primary dedup is state). A different source whose title collides with an
+    existing note gets the URL's host appended to its title, so it is shelved
+    instead of dropped.
     """
     marks = marks or Marks()
     config.sources_dir.mkdir(parents=True, exist_ok=True)
     # Clamp to 64 chars: a raw page title has no schema max_length.
     display_title = ((plan.concise_title or meta.title).strip() or meta.title)[:64]
-    source_title = safe_filename(display_title)
-    path = config.sources_dir / f"{source_title}.md"
+    path = config.sources_dir / f"{safe_filename(display_title)}.md"
     assert_writable(config, path)
     if path.exists():
-        return None
+        if frontmatter_source_url(path.read_text(encoding="utf-8")) == meta.url:
+            return None
+        display_title = f"{display_title} ({urlparse(meta.url).hostname or 'source'})"
+        path = config.sources_dir / f"{safe_filename(display_title)}.md"
+        if path.exists():
+            return None
+    source_title = safe_filename(display_title)
 
     targets = list(plan.topics)
 
