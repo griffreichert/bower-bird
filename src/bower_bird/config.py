@@ -71,6 +71,35 @@ class LLMSettings(BaseModel):
         description="Cap for write_cards' plan — one question + short answer "
         "per claim, for every claim on a source.",
     )
+    bench_max_tokens: int = Field(
+        default=4096,
+        gt=0,
+        description="Per-call cap for benchmark arms: thinking plus tool calls "
+        "plus the final ANSWER and SOURCES lines.",
+    )
+    bench_max_turns: int = Field(
+        default=12,
+        gt=0,
+        description="Max model calls in one raw-grep tool loop.",
+    )
+    bench_max_hits: int = Field(
+        default=40,
+        gt=0,
+        description="Max matching lines one raw-grep `grep` call returns.",
+    )
+    bench_line_chars: int = Field(
+        default=300,
+        gt=0,
+        description="Characters kept per transcript line a bench tool returns; "
+        "JSONL lines run to tens of thousands.",
+    )
+    bench_read_chars: int = Field(
+        default=2000,
+        gt=0,
+        description="Characters kept per line by the raw-grep `read` tool; "
+        "longer than a grep hit because the message text sits past the "
+        "JSONL metadata.",
+    )
     topic_relevance_limit: int = Field(
         default=40,
         gt=0,
@@ -142,6 +171,12 @@ class Config(BaseSettings):
     )
     state_path: Path = Field(
         default=REPO_ROOT / "data" / "state.json", alias="BOWER_STATE_PATH"
+    )
+    bench_data_path: Path = Field(
+        default=Path.home() / "code" / "bower-bird-data",
+        alias="BOWER_BENCH_DATA",
+        description="Data repo holding session transcripts and `bench/`; "
+        "results land in `bench/results/`.",
     )
     fetch_timeout: float = Field(
         default=15,
