@@ -129,6 +129,9 @@ Load-bearing. Don't regress them. Full text:
   offset + url dedup + clip content-hash, all in `state.py` (in the repo, so it
   survives archiving).
 - **Session-budget aware.** Scope work to the remaining model/session allowance.
+- **No machine-local data.** Transcripts, benchmark cases, labels, results and
+  knowledge stores live in the private `griffreichert/bower-bird-data` repo
+  from the first write. Never a gitignored folder or a path on one machine.
 
 ## Vault write boundary
 
