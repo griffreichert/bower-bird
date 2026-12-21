@@ -313,6 +313,9 @@ class AskHit(BaseModel):
         description="Matching key ideas, or the first ones when the note was "
         "reached only through a link."
     )
+    passage: str = Field(
+        default="", description="Best matching passage from the source's ## Body."
+    )
 
 
 class AskGroup(BaseModel):

@@ -33,7 +33,7 @@ bb sql "SELECT ..."                              # any read only query
 bb sql                                           # prints the schema
 ```
 
-`bb ask` scores claims and titles with full text search, then passes score along
+`bb ask` scores claims, titles and body passages with full text search (a body hit counts less than a claim hit), then passes score along
 `[[links]]`. A source that never uses the query words still ranks when it links
 to a matching concept, person or tool. Output groups sources under the hub that
 connects them:
@@ -42,16 +42,17 @@ connects them:
 [[Multi-agent orchestration]] · bower · 4 linked
   * <the concept's own matching claim>
   - <a source's matching key idea>
+  > <best matching passage from the source's ## Body>
     ↳ [[source note]] · tweet · Author · 2026-11-07 · <url>
   related: [[linked concept]] · [[another]]
 ```
 
 `--no-links` turns off the link expansion, and `--json` returns the same groups
-as JSON.
+as JSON, each hit with a `passage` field.
 
 `bb sql` tables: `notes(id, kind, type, url, author, created)`,
-`claims(note, kind, text)`, `links(src, dst)`, and FTS5 tables `claims_fts`,
-`titles_fts`. Use it for questions `ask` cannot answer: counts by
+`claims(note, kind, text)`, `passages(note, text)`, `links(src, dst)`, and FTS5
+tables `claims_fts`, `titles_fts`, `passages_fts`. Use it for questions `ask` cannot answer: counts by
 author, sources linked to two concepts, backlinks of a note.
 
 ## Explore when the commands fall short
@@ -63,8 +64,8 @@ author, sources linked to two concepts, backlinks of a note.
    its `[[link]]` target.
 3. Follow `## Links` on sources and `## Sources` on concepts while each note
    stays relevant. Links into other concepts are the connections to report.
-4. Grep the full text under `## Body` on source notes last, for detail the key
-   ideas left out.
+4. Grep the full text under `## Body` on source notes last, for detail the
+   passages `bb ask` returned left out.
 
 A claim is what a source asserted, not verified truth. Keep the URL with every
 claim you use.

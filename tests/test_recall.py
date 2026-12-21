@@ -70,6 +70,37 @@ id: id-c
 """
 
 
+_BODY_ONLY = """\
+---
+title: "Savanna notes"
+id: id-d
+---
+# Savanna notes
+
+## Key ideas
+- Rainfall shapes grazing
+
+## Body
+Intro paragraph about grass.
+
+Zebra migration follows the first rains across the plain.
+"""
+
+_CLAIM_HIT = """\
+---
+title: "Herd paths"
+id: id-e
+---
+# Herd paths
+
+## Key ideas
+- Zebra migration follows the first rains
+
+## Body
+Unrelated text.
+"""
+
+
 def _build_vault(root: Path) -> None:
     sources = root / "brain" / "sources"
     bowers = root / "brain" / "bowers"
@@ -77,6 +108,8 @@ def _build_vault(root: Path) -> None:
     bowers.mkdir(parents=True)
     (sources / "Forgetting curves.md").write_text(_SOURCE_A, encoding="utf-8")
     (sources / "Unrelated source.md").write_text(_SOURCE_B, encoding="utf-8")
+    (sources / "Savanna notes.md").write_text(_BODY_ONLY, encoding="utf-8")
+    (sources / "Herd paths.md").write_text(_CLAIM_HIT, encoding="utf-8")
     (bowers / "Agentic loops.md").write_text(_CONCEPT, encoding="utf-8")
 
 
@@ -86,7 +119,7 @@ def test_load_claims_finds_source_and_concept_bullets() -> None:
         _build_vault(root)
         cfg = _config(root)
         claims = load_claims(cfg)
-        check(len(claims) == 4, f"expected 4 claims, got {len(claims)}")
+        check(len(claims) == 6, f"expected 6 claims, got {len(claims)}")
         kinds = {c.kind for c in claims}
         check(kinds == {"source", "concept"}, f"both kinds present, got {kinds}")
         a = next(c for c in claims if c.node == "Forgetting curves")
@@ -130,10 +163,26 @@ def test_ask_limit_truncates() -> None:
         check(len(hits) == 1, f"limit=1 truncates to 1 result, got {len(hits)}")
 
 
+def test_ask_finds_body_only_fact_below_claim_hit() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d) / "BowerBird"
+        _build_vault(root)
+        hits = _hits(ask(_config(root), "zebra migration", links=False))
+        nodes = [h.node for h in hits]
+        check(nodes == ["Herd paths", "Savanna notes"], f"claim hit first, got {nodes}")
+        body_hit = hits[1]
+        check(
+            "first rains" in body_hit.passage,
+            f"passage returned, got {body_hit.passage!r}",
+        )
+        check(hits[0].score > body_hit.score, "claim hit outscores body hit")
+
+
 if __name__ == "__main__":
     test_load_claims_finds_source_and_concept_bullets()
     test_ask_returns_matching_sources_and_their_claims()
     test_ask_limit_truncates()
+    test_ask_finds_body_only_fact_below_claim_hit()
 
     if _failures:
         print(f"\n{_failures} test(s) failed.")
