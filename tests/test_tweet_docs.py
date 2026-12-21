@@ -13,7 +13,7 @@ from pathlib import Path
 
 from bower_bird import app
 from bower_bird.config import Config
-from bower_bird.schema import ClippingPlan, TweetText
+from bower_bird.schema import ClippingPlan, PageMeta, TweetText
 from bower_bird.state import State
 
 _failures = 0
@@ -243,17 +243,81 @@ def test_normal_tweet_with_a_link_still_shelves_as_a_tweet() -> None:
             "https://example.com/great-article"
         ),
     )
-    receipt, root, seeds, state, cfg, d = _run("https://x.com/someone/status/6", tweet)
+    article_url = "https://example.com/great-article"
+    orig_shelve_link = app.shelve_link
+
+    def fake_shelve_link(config, state, url, note):
+        return "✂️ Couldn't read that one — queued to clip"
+
+    app.shelve_link = fake_shelve_link
+    try:
+        receipt, root, seeds, state, cfg, d = _run(
+            "https://x.com/someone/status/6", tweet
+        )
+    finally:
+        app.shelve_link = orig_shelve_link
     with d:
         check(receipt.startswith("🧠"), f"normal tweet shelves to brain: {receipt!r}")
+        check("queued to clip" in receipt, f"receipt mentions the article: {receipt!r}")
+        check("\n" not in receipt, "receipt is one line")
         check(seeds == [""], f"tweet text feeds the LLM synthesis as usual: {seeds}")
         node = root / "brain" / "sources" / "Kept tweet.md"
         check(node.exists(), "tweet source node written")
         text = node.read_text(encoding="utf-8")
-        check(
-            "https://example.com/great-article" in text,
-            "expanded link rides in the body",
+        check(article_url in text, "expanded link rides in the body")
+
+
+def test_tweet_with_prose_also_shelves_its_linked_article() -> None:
+    """Real prose plus exactly one outside link shelves both nodes, linked
+    both ways, with both urls marked."""
+    article_url = "https://example.com/great-article"
+    tweet = _tweet(
+        9,
+        text=f"a long take on agent harnesses and why bash beats bespoke tools {article_url}",
+    )
+    orig_fetch = app.fetch_rendered
+
+    def fake_fetch(url, timeout):
+        meta = PageMeta(
+            url=url, title="Great Article", description="", body_excerpt="x" * 500
         )
+        return meta, "article body " * 50
+
+    app.fetch_rendered = fake_fetch
+    try:
+        plans = iter(["Kept tweet", "Great article"])
+        orig_syn = app.synthesize_clipping
+
+        def fake_synth(meta, note, candidates, model, llm, **kw):
+            return ClippingPlan(
+                concise_title=next(plans),
+                description="stub",
+                category="test",
+                topics=[],
+                key_ideas=["claim"],
+            )
+
+        app.synthesize_clipping = fake_synth
+        app.resolve_tweet = lambda url, timeout: tweet
+        d = tempfile.TemporaryDirectory()
+        root = Path(d.name) / "BowerBird"
+        root.mkdir(parents=True)
+        cfg = _config(root)
+        state = State(path=root / "state.json")
+        receipt = app.handle_update(cfg, state, "https://x.com/someone/status/9")
+    finally:
+        app.fetch_rendered = orig_fetch
+        app.synthesize_clipping = orig_syn
+    with d:
+        sources = root / "brain" / "sources"
+        check(len(list(sources.glob("*.md"))) == 2, "two source nodes written")
+        tweet_text = (sources / "Kept tweet.md").read_text(encoding="utf-8")
+        art_text = (sources / "Great article.md").read_text(encoding="utf-8")
+        check("- [[Great article]]" in tweet_text, "tweet links the article")
+        check("- [[Kept tweet]]" in art_text, "article links the tweet")
+        check(state.seen_url(tweet.url), "tweet url marked")
+        check(state.seen_url(article_url), "article url marked")
+        check("\n" not in receipt and "article" in receipt, f"one line: {receipt!r}")
 
 
 if __name__ == "__main__":
@@ -265,6 +329,7 @@ if __name__ == "__main__":
     test_bare_quote_tweet_still_shelves_as_a_tweet()
     test_article_tweet_shelves_full_article_and_skips_clip_queue()
     test_normal_tweet_with_a_link_still_shelves_as_a_tweet()
+    test_tweet_with_prose_also_shelves_its_linked_article()
     if _failures:
         print(f"{_failures} failure(s).")
         raise SystemExit(1)
