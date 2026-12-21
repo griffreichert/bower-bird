@@ -63,9 +63,7 @@ def finish_shelve(
 def shelve_link(config: Config, state: State, url: str, note: str) -> str:
     """Fetch/render a link and shelve it (or PDF-extract it) as a source node.
 
-    Shared tail for any link the SHELVE lane resolves to an external page —
-    the plain-link path in handle_update, and the tweet lane's link-wrapper
-    case once the t.co shortlink is expanded to the real article.
+    Shared by the plain-link path and the tweet lane's linked articles.
     """
     if is_pdf_url(url):
         meta = fetch_pdf(url, timeout=config.fetch_timeout)
@@ -74,8 +72,6 @@ def shelve_link(config: Config, state: State, url: str, note: str) -> str:
             queues.append_to_clip_queue(config, url)
             state.queue_url(url)
             return "✂️ Couldn't read that PDF — queued to clip"
-        # PDF lane runs synthesize_clipping on Sonnet — Haiku thins out on
-        # dense multi-page papers.
         return finish_shelve(
             config,
             state,
@@ -155,14 +151,9 @@ def shelve_tweet(
 
 
 def shelve_tweet_url(config: Config, state: State, url: str, note: str = "") -> str:
-    """Resolve a tweet URL, classify it, and shelve accordingly.
+    """Resolve a tweet URL and shelve it, its linked article, or queue to clip.
 
-    A tweet whose text is basically nothing but a t.co link is useless as its
-    own source node — it's either a link-wrapper (pointer at an outside
-    article: shelve the article instead) or media-only (content's in an
-    image: queue to clip, a human has to look). Only a tweet with real prose
-    becomes its own node. Resolution failure falls back to the clip queue as
-    before.
+    A tweet with prose and one outside link shelves both nodes, linked each way.
     """
     tweet = resolve_tweet(url, timeout=config.fetch_timeout)
     if tweet is None:
@@ -176,7 +167,6 @@ def shelve_tweet_url(config: Config, state: State, url: str, note: str = "") -> 
             state.mark_url(tweet.url)
 
     if tweet.article_body:
-        # A native X Article: fxtwitter carries the full body, so shelve it.
         meta = PageMeta(
             url=tweet.url,
             title=tweet.article_title
@@ -197,8 +187,6 @@ def shelve_tweet_url(config: Config, state: State, url: str, note: str = "") -> 
         return f"📝 X article — {receipt}"
 
     prose, external_urls = tweet_prose_and_external_urls(tweet.text)
-    # A quote-tweet's substance can live entirely in quoted_text — never
-    # classify one as a wrapper/media-only send.
     trivial_prose = len(prose) < _TRIVIAL_PROSE_CHARS and not tweet.quoted_text
 
     if trivial_prose and len(external_urls) == 1:
@@ -220,7 +208,18 @@ def shelve_tweet_url(config: Config, state: State, url: str, note: str = "") -> 
         state.queue_url(tweet.url)
         return "✂️ Media-only tweet — queued to clip"
 
-    return shelve_tweet(config, state, tweet, note, origin_url=url)
+    before = set(config.sources_dir.glob("*.md"))
+    receipt = shelve_tweet(config, state, tweet, note, origin_url=url)
+    if len(external_urls) != 1:
+        return receipt
+    mid = set(config.sources_dir.glob("*.md"))
+    article = shelve_link(config, state, external_urls[0], "")
+    for t in mid - before:
+        for a in set(config.sources_dir.glob("*.md")) - mid:
+            nodes.append_link(config, t, a.stem)
+            nodes.append_link(config, a, t.stem)
+            state.mark_url(external_urls[0])
+    return f"{receipt.splitlines()[0]} + article: {article.splitlines()[0]}"
 
 
 def shelve_prose(config: Config, state: State, text: str, sender: str) -> str:
