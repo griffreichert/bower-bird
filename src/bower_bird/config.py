@@ -71,6 +71,10 @@ class LLMSettings(BaseModel):
         description="Cap for write_cards' plan — one question + short answer "
         "per claim, for every claim on a source.",
     )
+    bench_models: list[str] = Field(
+        default=["claude-haiku-5-5", "claude-opus-5-5"],
+        description="Models every bench arm runs on.",
+    )
     bench_max_tokens: int = Field(
         default=4096,
         gt=0,

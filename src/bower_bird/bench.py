@@ -4,11 +4,11 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from bower_bird.bench_arms import DatedNotesArm, NoMemoryArm, RawGrepArm
+from bower_bird.bench_arms import DatedNotesArm, NoMemoryArm, RawGrepArm, RawLogArm
 from bower_bird.bench_schema import ArmOutput, BenchCase, BenchResult, SourceRef
 from bower_bird.config import Config
 
-ARMS = {arm.name: arm for arm in (NoMemoryArm, RawGrepArm, DatedNotesArm)}
+ARMS = {arm.name: arm for arm in (NoMemoryArm, RawGrepArm, RawLogArm, DatedNotesArm)}
 TURN_TOLERANCE = 2
 
 
@@ -67,19 +67,19 @@ def grade(case: BenchCase, arm: str, model: str, output: ArmOutput) -> BenchResu
 
 
 def format_table(results: list[BenchResult]) -> str:
-    """Render score and provenance rate per arm for each family and overall."""
+    """Render score and provenance rate per model and arm, by family and overall."""
     families = sorted({r.family for r in results})
     columns = [*families, "overall"]
     cells = defaultdict(list)
     for r in results:
-        cells[r.arm, r.family].append(r)
-        cells[r.arm, "overall"].append(r)
-    header = ["arm", *(f"{c} score/prov" for c in columns)]
+        cells[r.model, r.arm, r.family].append(r)
+        cells[r.model, r.arm, "overall"].append(r)
+    header = ["model", "arm", *(f"{c} score/prov" for c in columns)]
     rows = [header]
-    for arm in dict.fromkeys(r.arm for r in results):
-        row = [arm]
+    for model, arm in dict.fromkeys((r.model, r.arm) for r in results):
+        row = [model, arm]
         for column in columns:
-            group = cells[arm, column]
+            group = cells[model, arm, column]
             score = sum(r.score for r in group)
             prov = sum(r.provenance_ok for r in group)
             row.append(f"{score}/{len(group)}  {prov}/{len(group)}")
@@ -91,15 +91,21 @@ def format_table(results: list[BenchResult]) -> str:
     )
 
 
-def run(cases_dir: Path, arm_names: list[str], model: str, config: Config) -> Path:
-    """Run every case under every arm, write the JSONL, print the table."""
+def run(
+    cases_dir: Path, arm_names: list[str], models: list[str], config: Config
+) -> Path:
+    """Run every case under every model and arm, write the JSONL, print the table."""
     cases = [
         BenchCase.model_validate_json(p.read_text())
         for p in sorted(cases_dir.glob("*.json"))
     ]
-    arms = [ARMS[name](model, config) for name in arm_names]
+    arms = [
+        (model, ARMS[name](model, config)) for model in models for name in arm_names
+    ]
     results = [
-        grade(case, arm.name, model, arm.answer(case)) for case in cases for arm in arms
+        grade(case, arm.name, model, arm.answer(case))
+        for case in cases
+        for model, arm in arms
     ]
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     out = config.bench_data_path / "bench" / "results" / f"{stamp}.jsonl"
@@ -114,9 +120,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="bench")
     parser.add_argument("--cases", type=Path, required=True)
     parser.add_argument("--arms", default=",".join(ARMS))
-    parser.add_argument("--model", default=Config.llm.model)
+    parser.add_argument("--models", default=",".join(Config.llm.bench_models))
     args = parser.parse_args()
-    out = run(args.cases, args.arms.split(","), args.model, Config())
+    out = run(args.cases, args.arms.split(","), args.models.split(","), Config())
     print(f"results: {out}")
     return 0
 
