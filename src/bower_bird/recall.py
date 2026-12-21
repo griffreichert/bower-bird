@@ -25,6 +25,7 @@ _STOPWORDS = {
 
 TITLE_WEIGHT = 3.0
 CONCEPT_WEIGHT = 1.5
+BODY_WEIGHT = 0.4
 SPREAD = 0.5
 CLAIMS_SHOWN = 2
 
@@ -90,21 +91,30 @@ def since_date(value: str) -> date:
 
 def keyword_scores(
     db: sqlite3.Connection, query: str
-) -> tuple[dict[str, float], dict[str, list[tuple[float, str]]]]:
-    """Score notes by FTS5 BM25 over their claims and titles.
+) -> tuple[
+    dict[str, float],
+    dict[str, list[tuple[float, str]]],
+    dict[str, str],
+]:
+    """Score notes by FTS5 BM25 over their claims, titles and body passages.
 
     Returns
     -------
     scores
-        Note id to its top three claim scores plus a weighted title score.
+        Note id to its top three claim scores, a weighted title score and
+        its best body passage at ``BODY_WEIGHT``, so body hits rank below
+        claim hits.
     hits
         Note id to its matching claims, best first.
+    passages
+        Note id to its best matching body passage.
     """
     words = [w for w in re.findall(r"[a-z0-9]+", query.lower()) if w not in _STOPWORDS]
     scores: dict[str, float] = defaultdict(float)
     hits: dict[str, list[tuple[float, str]]] = defaultdict(list)
+    passages: dict[str, str] = {}
     if not words:
-        return scores, hits
+        return scores, hits, passages
     match = " OR ".join(f'"{w}"' for w in words)
     for row in db.execute(
         "SELECT c.note, c.kind, c.text, -bm25(claims_fts) AS s FROM claims_fts "
@@ -122,7 +132,18 @@ def keyword_scores(
         (match,),
     ):
         scores[row["id"]] += TITLE_WEIGHT * row["s"]
-    return scores, hits
+    best: dict[str, float] = {}
+    for row in db.execute(
+        "SELECT p.note, p.text, -bm25(passages_fts) AS s FROM passages_fts "
+        "JOIN passages p ON p.rowid = passages_fts.rowid WHERE passages_fts MATCH ?",
+        (match,),
+    ):
+        if row["s"] > best.get(row["note"], 0.0):
+            best[row["note"]] = row["s"]
+            passages[row["note"]] = row["text"]
+    for note, s in best.items():
+        scores[note] += BODY_WEIGHT * s
+    return scores, hits, passages
 
 
 def spread(scores: dict[str, float], adj: dict[str, set[str]]) -> dict[str, float]:
@@ -154,14 +175,14 @@ def ask(
 ) -> list[AskGroup]:
     """Rank source notes for ``query`` and group them under connecting hubs.
 
-    Keyword scores come from claims and titles. With ``links``, every note
+    Keyword scores come from claims, titles and body passages. With ``links``, every note
     then passes score along its wikilinks, so a source that never uses the
     query words still ranks when it links to a concept, person or tool that
     matches. Filters apply to the returned sources, never to the hubs.
     """
     db = build_index(config, load_claims(config))
     adj = neighbors(db)
-    scores, hits = keyword_scores(db, query)
+    scores, hits, passages = keyword_scores(db, query)
     total = spread(scores, adj) if links else dict(scores)
 
     candidates = {row["id"]: row for row in matching_sources(db, author, since, type_)}
@@ -205,6 +226,7 @@ def ask(
                 created=row["created"],
                 score=round(total[node], 3),
                 claims=shown,
+                passage=passages.get(node, ""),
             )
         )
     return sorted(
@@ -224,6 +246,8 @@ def format_groups(groups: list[AskGroup]) -> str:
         lines.extend(f"  * {claim}" for claim in group.claims)
         for hit in group.hits:
             lines.extend(f"  - {claim}" for claim in hit.claims)
+            if hit.passage:
+                lines.append("  > " + hit.passage.replace("\n", " "))
             meta = [f"[[{hit.node}]]", hit.type, hit.author, hit.created, hit.url]
             lines.append("    ↳ " + " · ".join(m for m in meta if m))
         if group.related:

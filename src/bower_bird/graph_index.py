@@ -12,6 +12,8 @@ _SOURCE_URL_RE = re.compile(r'^source:\s*"?(.*?)"?\s*$', re.MULTILINE)
 _AUTHOR_RE = re.compile(r'^author:\s*"?(.*?)"?\s*$', re.MULTILINE)
 _CREATED_RE = re.compile(r"^created:\s*(\d{4}-\d{2}-\d{2})", re.MULTILINE)
 
+PASSAGE_CHARS = 800
+
 KIND_FOLDERS = {
     NoteKind.SOURCE: "sources",
     NoteKind.BOWER: "bowers",
@@ -36,6 +38,11 @@ CREATE TABLE links (
     src TEXT,             -- notes.id
     dst TEXT              -- the [[wikilink]] target as written
 );
+CREATE TABLE passages (
+    note TEXT,            -- notes.id, a source
+    text TEXT             -- a run of paragraphs from the note's ## Body
+);
+CREATE VIRTUAL TABLE passages_fts USING fts5(text, tokenize='porter unicode61');
 CREATE VIRTUAL TABLE claims_fts USING fts5(text, tokenize='porter unicode61');
 CREATE VIRTUAL TABLE titles_fts USING fts5(title, tokenize='porter unicode61');
 """
@@ -46,6 +53,27 @@ def frontmatter(text: str) -> str:
     if not text.startswith("---\n"):
         return ""
     return text[4:].split("\n---", 1)[0]
+
+
+def body_passages(body: str) -> list[str]:
+    """Split a body into paragraph runs of about ``PASSAGE_CHARS`` characters.
+
+    Paragraphs stay whole, so a hit reads as prose; an oversized paragraph
+    becomes its own passage.
+    """
+    passages: list[str] = []
+    current = ""
+    for para in re.split(r"\n\s*\n", body):
+        para = para.strip()
+        if not para:
+            continue
+        if current and len(current) + len(para) > PASSAGE_CHARS:
+            passages.append(current)
+            current = ""
+        current = f"{current}\n\n{para}" if current else para
+    if current:
+        passages.append(current)
+    return passages
 
 
 def source_type(url: str) -> SourceType:
@@ -102,7 +130,16 @@ def build_index(config: Config, claims: list[Claim]) -> sqlite3.Connection:
                 "INSERT INTO titles_fts(rowid, title) VALUES (?, ?)",
                 (cur.lastrowid, path.stem),
             )
-            graph_part = text.split("\n## Body\n", 1)[0]
+            graph_part, _, body = text.partition("\n## Body\n")
+            if kind is NoteKind.SOURCE:
+                for passage in body_passages(body):
+                    pid = db.execute(
+                        "INSERT INTO passages VALUES (?, ?)", (path.stem, passage)
+                    ).lastrowid
+                    db.execute(
+                        "INSERT INTO passages_fts(rowid, text) VALUES (?, ?)",
+                        (pid, passage),
+                    )
             db.executemany(
                 "INSERT INTO links VALUES (?, ?)",
                 [(path.stem, dst) for dst in set(outbound_links(graph_part))],
