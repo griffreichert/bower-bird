@@ -7,6 +7,7 @@ from bower_bird.ingest import assert_writable, safe_filename, today_iso, yaml_sc
 from bower_bird.marks import Marks
 from bower_bird.recall import frontmatter_source_url
 from bower_bird.schema import ClippingPlan, EntityRef, PageMeta
+from bower_bird.state import canonicalize_url
 
 _LINKS_HEADING = "## Links"  # concept↔concept relations (sibling ideas)
 _SOURCES_HEADING = "## Sources"  # source/leaf backlinks — click to read origin
@@ -25,6 +26,20 @@ def find_concept_path(config: Config, title: str) -> Path:
         for path in config.notes_dir.rglob(f"{safe}.md"):
             return path
     return config.notes_dir / f"{safe}.md"
+
+
+def find_source_path(config: Config, url: str) -> Path | None:
+    """Return the source note in sources/ whose frontmatter ``source`` is ``url``.
+
+    Matches on the canonical URL form, so a note shelved earlier is found
+    whether or not this send created it.
+    """
+    want = canonicalize_url(url)
+    for path in config.sources_dir.glob("*.md"):
+        found = frontmatter_source_url(path.read_text(encoding="utf-8"))
+        if found and canonicalize_url(found) == want:
+            return path
+    return None
 
 
 _CONCEPT_STUB = """\

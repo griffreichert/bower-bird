@@ -320,6 +320,55 @@ def test_tweet_with_prose_also_shelves_its_linked_article() -> None:
         check("\n" not in receipt and "article" in receipt, f"one line: {receipt!r}")
 
 
+def test_prose_tweet_links_an_already_shelved_article_and_resend() -> None:
+    """Article shelved first, then the tweet: links land both ways. A resend
+    of the tweet keeps them and writes no duplicate node."""
+    article_url = "https://example.com/great-article"
+    tweet = _tweet(
+        10,
+        text=f"a long take on agent harnesses and why bash beats bespoke tools {article_url}",
+    )
+    orig = (app.fetch_rendered, app.synthesize_clipping, app.resolve_tweet)
+    titles = {"https://example.com/great-article": "Great article"}
+
+    def fake_fetch(url, timeout):
+        meta = PageMeta(
+            url=url, title="Great Article", description="", body_excerpt="x" * 500
+        )
+        return meta, "article body " * 50
+
+    def fake_synth(meta, note, candidates, model, llm, **kw):
+        return ClippingPlan(
+            concise_title=titles.get(meta.url, "Kept tweet"),
+            description="stub",
+            category="test",
+            topics=[],
+            key_ideas=["claim"],
+        )
+
+    app.fetch_rendered = fake_fetch
+    app.synthesize_clipping = fake_synth
+    app.resolve_tweet = lambda url, timeout: tweet
+    d = tempfile.TemporaryDirectory()
+    root = Path(d.name) / "BowerBird"
+    root.mkdir(parents=True)
+    try:
+        cfg = _config(root)
+        state = State(path=root / "state.json")
+        app.shelve_link(cfg, state, article_url, "")
+        app.shelve_tweet_url(cfg, state, tweet.url)
+        app.shelve_tweet_url(cfg, state, tweet.url)
+    finally:
+        app.fetch_rendered, app.synthesize_clipping, app.resolve_tweet = orig
+    with d:
+        sources = root / "brain" / "sources"
+        check(len(list(sources.glob("*.md"))) == 2, "no duplicate node on resend")
+        tweet_text = (sources / "Kept tweet.md").read_text(encoding="utf-8")
+        art_text = (sources / "Great article.md").read_text(encoding="utf-8")
+        check(tweet_text.count("- [[Great article]]") == 1, "tweet links article once")
+        check(art_text.count("- [[Kept tweet]]") == 1, "article links tweet once")
+
+
 if __name__ == "__main__":
     test_bare_tweet_becomes_source_node()
     test_tweet_with_note_carries_seed_thought()
@@ -330,6 +379,7 @@ if __name__ == "__main__":
     test_article_tweet_shelves_full_article_and_skips_clip_queue()
     test_normal_tweet_with_a_link_still_shelves_as_a_tweet()
     test_tweet_with_prose_also_shelves_its_linked_article()
+    test_prose_tweet_links_an_already_shelved_article_and_resend()
     if _failures:
         print(f"{_failures} failure(s).")
         raise SystemExit(1)
