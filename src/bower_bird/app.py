@@ -208,17 +208,16 @@ def shelve_tweet_url(config: Config, state: State, url: str, note: str = "") -> 
         state.queue_url(tweet.url)
         return "✂️ Media-only tweet — queued to clip"
 
-    before = set(config.sources_dir.glob("*.md"))
     receipt = shelve_tweet(config, state, tweet, note, origin_url=url)
     if len(external_urls) != 1:
         return receipt
-    mid = set(config.sources_dir.glob("*.md"))
     article = shelve_link(config, state, external_urls[0], "")
-    for t in mid - before:
-        for a in set(config.sources_dir.glob("*.md")) - mid:
-            nodes.append_link(config, t, a.stem)
-            nodes.append_link(config, a, t.stem)
-            state.mark_url(external_urls[0])
+    tweet_path = nodes.find_source_path(config, tweet.url)
+    article_path = nodes.find_source_path(config, external_urls[0])
+    if tweet_path and article_path:
+        nodes.append_link(config, tweet_path, article_path.stem)
+        nodes.append_link(config, article_path, tweet_path.stem)
+        state.mark_url(external_urls[0])
     return f"{receipt.splitlines()[0]} + article: {article.splitlines()[0]}"
 
 
